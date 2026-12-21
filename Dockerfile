@@ -1,4 +1,3 @@
-
 # --- Étape 1 : Dépendances ---
 FROM node:22-alpine AS deps
 WORKDIR /app
@@ -13,8 +12,9 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-# Génération du client Prisma avant le build
+# Génération du client Prisma et bundle autonome du seed
 RUN npx prisma generate
+RUN npx esbuild prisma/seed.ts --bundle --platform=node --external:@prisma/client --outfile=prisma/seed.cjs
 
 # Variable factice pour valider la phase de build sans DB active
 ENV DATABASE_URL="postgresql://ci_dummy:dummy@localhost:5432/dummy?schema=public"
@@ -29,11 +29,14 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
+# CLI Prisma figée en v6 pour exécuter les migrations au démarrage
+RUN apk add --no-cache openssl && npm install -g prisma@6.19.3
+
 # Création d'un utilisateur non-root pour la sécurité
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs
 
-# Récupération des assets publics et du standalone
+# Récupération des assets publics, du standalone et des migrations/seed Prisma
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
@@ -45,4 +48,4 @@ EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
-CMD ["node", "server.js"]
+CMD ["sh", "-c", "(prisma migrate deploy || (prisma migrate resolve --applied 20260922231835_init_clients && prisma migrate resolve --applied 20260926123843_add_projects && prisma migrate deploy)) && node prisma/seed.cjs && exec node server.js"]
