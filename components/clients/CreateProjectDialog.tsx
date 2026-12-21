@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Plus } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { useRouter } from "next/navigation";
+import { Plus, AlertCircle } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -16,136 +16,183 @@ import { createProject } from "@/app/actions/projects";
 interface ClientOption {
   id: string;
   name: string;
+  company: string | null;
 }
 
-interface CreateProjectDialogProps {
-  clients: ClientOption[];
-}
-
-export function CreateProjectDialog({ clients }: CreateProjectDialogProps) {
+export function CreateProjectDialog({ clients }: { clients: ClientOption[] }) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setError(null);
     setIsLoading(true);
 
     const form = event.currentTarget;
     const formData = new FormData(form);
+    const res = await createProject(formData);
+    setIsLoading(false);
 
-    try {
-      //appel server action
-      await createProject(formData);
-      //on ferme la boite de dialog et on reset le formulaire
-      setOpen(false);
-      form.reset();
-    } catch (error) {
-      console.error(error);
-      alert("Une errreur est survenue lors de la création du projet.");
-    } finally {
-      setIsLoading(false);
+    if (!res.ok) {
+      setError(res.error);
+      return;
     }
+
+    setOpen(false);
+    form.reset();
+    router.refresh();
   }
 
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 ">
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger className="inline-flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white transition-colors cursor-pointer self-start sm:self-auto">
-          <Plus className="h-4 w-4" />
-          Nouveau projet
-        </DialogTrigger>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800 transition-colors cursor-pointer">
+        <Plus className="h-3.5 w-3.5" />
+        Nouveau projet
+      </DialogTrigger>
 
-        <DialogContent className="sm:max-w-106.25 bg-white">
-          <DialogHeader>
-            <DialogTitle>Créer un projet</DialogTitle>
-            <DialogDescription>Associez ce projet à un de vos clients.</DialogDescription>
-          </DialogHeader>
+      <DialogContent className="sm:max-w-lg bg-white">
+        <DialogHeader>
+          <DialogTitle className="text-base font-semibold">Créer un projet</DialogTitle>
+          <DialogDescription className="text-xs text-zinc-500">
+            Renseignez les dates et heures estimées pour alimenter le planning de capacité.
+          </DialogDescription>
+        </DialogHeader>
 
-          <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+        <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+          <div className="space-y-1">
+            <label htmlFor="name" className="text-xs font-medium text-zinc-700">
+              Nom du projet *
+            </label>
+            <input
+              id="name"
+              name="name"
+              type="text"
+              required
+              placeholder="Ex: Refonte tunnel paiement Stripe"
+              className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="clientId" className="text-xs font-medium text-zinc-700">
+              Client associé *
+            </label>
+            <select
+              id="clientId"
+              name="clientId"
+              required
+              defaultValue=""
+              className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            >
+              <option value="" disabled>
+                Sélectionnez un client
+              </option>
+              {clients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.company ? `${c.company} (${c.name})` : c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label htmlFor="name" className="text-sm font-medium text-gray-700">
-                Nom du projet *
+              <label htmlFor="budget" className="text-xs font-medium text-zinc-700">
+                Budget (€ HT)
               </label>
               <input
-                id="name"
-                name="name"
-                type="text"
-                required
-                placeholder="Ex: Refonte application Next.js"
-                className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                id="budget"
+                name="budget"
+                type="number"
+                min="0"
+                step="50"
+                placeholder="4500"
+                className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm font-mono focus:border-indigo-500 focus:outline-none"
               />
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="clientId" className="text-sm font-medium text-gray-700">
-                Client associé *
+              <label htmlFor="estimatedHours" className="text-xs font-medium text-zinc-700">
+                Charge estimée (h)
               </label>
-              <select
-                id="clientId"
-                name="clientId"
-                required
-                defaultValue=""
-                className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <option value="" disabled>
-                  Sélectionnez un client
-                </option>
-                {clients.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              <input
+                id="estimatedHours"
+                name="estimatedHours"
+                type="number"
+                min="0"
+                step="1"
+                placeholder="32"
+                className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm font-mono focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label htmlFor="startDate" className="text-xs font-medium text-zinc-700">
+                Date de début
+              </label>
+              <input
+                id="startDate"
+                name="startDate"
+                type="date"
+                className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label htmlFor="budget" className="text-sm font-medium text-gray-700">
-                  Budget (€)
-                </label>
-                <input
-                  id="budget"
-                  name="budget"
-                  type="numder"
-                  step="50"
-                  placeholder="2500"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="deadline" className="text-sm font-medium text-gray-700">
-                  Échéance
-                </label>
-                <input
-                  id="deadline"
-                  name="deadline"
-                  type="date"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
+            <div className="space-y-1">
+              <label htmlFor="deadline" className="text-xs font-medium text-zinc-700">
+                Échéance
+              </label>
+              <input
+                id="deadline"
+                name="deadline"
+                type="date"
+                className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              />
             </div>
+          </div>
 
-            <div className="pt-2 flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setOpen(false)}
-                disabled={isLoading}
-              >
-                Annuler
-              </Button>
-              <Button
-                type="submit"
-                className="bg-blue-600 hover:bg-blue-700 text-white"
-                disabled={isLoading}
-              >
-                {isLoading ? "Création..." : "Créer le projet"}
-              </Button>
+          <div className="space-y-1">
+            <label htmlFor="description" className="text-xs font-medium text-zinc-700">
+              Notes / livrables
+            </label>
+            <textarea
+              id="description"
+              name="description"
+              rows={2}
+              placeholder="Périmètre et principaux jalons..."
+              className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          {error && (
+            <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
             </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="rounded-lg border border-zinc-200 px-3.5 py-2 text-xs font-medium text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+            >
+              Annuler
+            </button>
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="rounded-lg bg-zinc-950 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+            >
+              {isLoading ? "Création..." : "Créer le projet"}
+            </button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

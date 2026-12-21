@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { Navbar } from "@/components/layout/Navbar";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -14,8 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ActiDesk",
-  description: "SaaS B2B software for little company management",
+  title: "ActiDesk — Portail Client, TMA & Mini-ITSM",
+  description:
+    "Pilotez vos contrats de maintenance, tickets clients, forfaits d'heures et capacité équipe sans usine à gaz.",
 };
 
 export default function RootLayout({
@@ -25,11 +25,10 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="en"
+      lang="fr"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
-        <Navbar />
+      <body className="min-h-full bg-background text-foreground flex flex-col">
         {children}
       </body>
     </html>

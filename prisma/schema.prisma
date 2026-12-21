@@ -7,26 +7,287 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum OrgRole {
+  OWNER
+  ADMIN
+  TECH
+  CONTRACTOR
+  CLIENT_ADMIN
+  CLIENT_USER
+}
+
+enum ContractType {
+  RETAINER_MONTHLY
+  HOURS_BANK
+  TIME_AND_MATERIALS
+}
+
+enum ProjectStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  ARCHIVED
+}
+
+enum TicketType {
+  BUG
+  EVOLUTION
+  MAINTENANCE
+  INCIDENT
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_CLIENT
+  RESOLVED
+  CLOSED
+}
+
+enum QuoteStatus {
+  NONE
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model Organization {
+  id                  String   @id @default(cuid())
+  name                String
+  slug                String   @unique
+  brandColor          String   @default("#4F46E5")
+  defaultHourlyRate   Float    @default(95)
+  weeklyCapacityHours Float    @default(35)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  memberships Membership[]
+  invitations Invitation[]
+  clients     Client[]
+  projects    Project[]
+  tickets     Ticket[]
+  timeEntries TimeEntry[]
+  auditLogs   AuditLog[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessions        Session[]
+  memberships     Membership[]
+  authoredTickets Ticket[]        @relation("TicketAuthor")
+  assignedTickets Ticket[]        @relation("TicketAssignee")
+  ticketComments  TicketComment[]
+  timeEntries     TimeEntry[]
+  sentInvitations Invitation[]    @relation("InvitationSender")
+  auditLogs       AuditLog[]
+}
+
+model Session {
+  id          String   @id @default(cuid())
+  tokenHash   String   @unique
+  userId      String
+  activeOrgId String?
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Membership {
+  id                  String   @id @default(cuid())
+  userId              String
+  organizationId      String
+  role                OrgRole  @default(TECH)
+  clientId            String?
+  weeklyCapacityHours Float    @default(35)
+  createdAt           DateTime @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, organizationId])
+  @@index([organizationId])
+  @@index([clientId])
+}
+
+model Invitation {
+  id             String    @id @default(cuid())
+  organizationId String
+  email          String
+  role           OrgRole
+  clientId       String?
+  token          String    @unique
+  invitedById    String
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  invitedBy    User         @relation("InvitationSender", fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([email])
+}
+
 model Client {
-  id        String   @id @default(cuid())
-  name      String
-  email     String   @unique
-  company   String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  projects Project[]
+  id               String       @id @default(cuid())
+  organizationId   String
+  name             String
+  email            String
+  company          String?
+  contractType     ContractType @default(RETAINER_MONTHLY)
+  monthlyHours     Float        @default(10)
+  hourlyRate       Float        @default(95)
+  slaResponseHours Int          @default(24)
+  contractScope    String?
+  notes            String?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projects     Project[]
+  tickets      Ticket[]
+  timeEntries  TimeEntry[]
+  memberships  Membership[]
+  invitations  Invitation[]
+
+  @@unique([organizationId, email])
+  @@index([organizationId])
 }
 
 model Project {
-  id String           @id @default(cuid())
-  name String
-  budget Float        @default(0)
-  status String       @default("in_progress")
-  deadline DateTime?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  id             String        @id @default(cuid())
+  organizationId String
+  clientId       String
+  name           String
+  description    String?
+  budget         Float         @default(0)
+  status         ProjectStatus @default(IN_PROGRESS)
+  estimatedHours Float         @default(0)
+  startDate      DateTime?
+  deadline       DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
 
-  //clé etrangere pr relier au client
-  clientId String
-  client   Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  tickets      Ticket[]
+  timeEntries  TimeEntry[]
+
+  @@index([organizationId])
+  @@index([clientId])
+}
+
+model Ticket {
+  id               String         @id @default(cuid())
+  number           Int
+  organizationId   String
+  clientId         String
+  projectId        String?
+  authorId         String
+  assigneeId       String?
+  title            String
+  description      String
+  type             TicketType     @default(BUG)
+  priority         TicketPriority @default(MEDIUM)
+  status           TicketStatus   @default(OPEN)
+  estimatedHours   Float?
+  isOutOfScope     Boolean        @default(false)
+  quoteAmount      Float?
+  quoteStatus      QuoteStatus    @default(NONE)
+  quoteNote        String?
+  quoteDecidedAt   DateTime?
+  slaDueAt         DateTime?
+  firstRespondedAt DateTime?
+  resolvedAt       DateTime?
+  aiSummary        String?
+  aiScopeWarning   String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  project      Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  author       User            @relation("TicketAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  assignee     User?           @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  comments     TicketComment[]
+  timeEntries  TimeEntry[]
+
+  @@unique([organizationId, number])
+  @@index([organizationId, status])
+  @@index([clientId])
+  @@index([assigneeId])
+}
+
+model TicketComment {
+  id         String   @id @default(cuid())
+  ticketId   String
+  authorId   String
+  body       String
+  isInternal Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId])
+}
+
+model TimeEntry {
+  id             String   @id @default(cuid())
+  organizationId String
+  clientId       String
+  ticketId       String?
+  projectId      String?
+  userId         String
+  minutes        Int
+  description    String?
+  billable       Boolean  @default(true)
+  isOutOfScope   Boolean  @default(false)
+  loggedAt       DateTime @default(now())
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  ticket       Ticket?      @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  project      Project?     @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, loggedAt])
+  @@index([clientId, loggedAt])
+  @@index([ticketId])
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  organizationId String
+  actorId        String?
+  action         String
+  entityType     String
+  entityId       String
+  metadata       Json?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actor        User?        @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
 }

@@ -1,13 +1,21 @@
 export interface WorkloadProject {
-    id: string;
-    name: string;
-    estimatedHours: number;
-    startDate: Date;
-    endDate: Date;
+  id: string;
+  name: string;
+  estimatedHours: number;
+  startDate: Date;
+  endDate: Date;
+  kind?: "project" | "retainer" | "ticket";
 }
 
 export interface CapacityConfig {
-    weeklyCapacityHours: number;
+  weeklyCapacityHours: number;
+}
+
+export interface ProjectAllocation {
+  projectId: string;
+  projectName: string;
+  hours: number;
+  kind?: "project" | "retainer" | "ticket";
 }
 
 export interface WeeklyBucket {
@@ -25,143 +33,137 @@ export interface WorkloadAnalysis {
   overallRiskScore: number;
 }
 
-//interface pr la map
-export interface ProjectAllocation {
-    projectId: string;
-    projectName: string;
-    hours: number;
+interface MondayTracker {
+  monday: Date;
+  allocations: ProjectAllocation[];
 }
 
-export interface MondayTracker {
-    monday: Date;
-    allocations: ProjectAllocation[];
+function toUtcMidnight(date: Date): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 }
 
 function isWorkingDay(date: Date): boolean {
-  const day = date.getDay();
-  return day !== 0 && day !== 6; // Ni dimanche (0) ni samedi (6)
+  const day = date.getUTCDay();
+  return day !== 0 && day !== 6;
 }
 
-export function calculateWeeklyWorkload (
-    projects: WorkloadProject[], config: CapacityConfig
-) : WorkloadAnalysis {
-    const bucketMap = new Map<string, MondayTracker>();
+export function getStartOfWeek(date: Date): Date {
+  const d = toUtcMidnight(date);
+  const day = d.getUTCDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setUTCDate(d.getUTCDate() + diff);
+  return d;
+}
 
-    
-    if (projects.length === 0) {
-        return { weeks: [], hasOverload: false, overallRiskScore: 0};
+/**
+ * Retourne une clé ISO-8601 (ex: "2026-W45") stable sur les changements d'année.
+ */
+export function formatWeekKey(date: Date): string {
+  const d = toUtcMidnight(date);
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+
+export function calculateWeeklyWorkload(
+  projects: WorkloadProject[],
+  config: CapacityConfig
+): WorkloadAnalysis {
+  const bucketMap = new Map<string, MondayTracker>();
+  const safeCapacity = Math.max(1, config.weeklyCapacityHours);
+
+  if (projects.length === 0) {
+    return { weeks: [], hasOverload: false, overallRiskScore: 0 };
+  }
+
+  for (const project of projects) {
+    if (project.estimatedHours <= 0) continue;
+
+    const start = toUtcMidnight(new Date(project.startDate));
+    const end = toUtcMidnight(new Date(project.endDate));
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue;
+    if (end < start) continue;
+
+    let workingDaysCount = 0;
+    const counter = new Date(start);
+    while (counter <= end) {
+      if (isWorkingDay(counter)) {
+        workingDaysCount++;
+      }
+      counter.setUTCDate(counter.getUTCDate() + 1);
     }
-    
-    for (const project of projects) {
-        const start = new Date(project.startDate);
-        const end = new Date(project.endDate);
-        
-        let workingDaysCount = 0;
-        const counter = new Date(start);
-        while (counter <= end) {
-        if (isWorkingDay(counter)) {
-            workingDaysCount++;
+    workingDaysCount = Math.max(1, workingDaysCount);
+
+    const dailyHours = project.estimatedHours / workingDaysCount;
+
+    const current = new Date(start);
+    while (current <= end) {
+      if (isWorkingDay(current)) {
+        const weekStart = getStartOfWeek(current);
+        const weekKey = formatWeekKey(weekStart);
+
+        if (!bucketMap.has(weekKey)) {
+          bucketMap.set(weekKey, { monday: weekStart, allocations: [] });
         }
-        counter.setDate(counter.getDate() + 1);
+        const bucket = bucketMap.get(weekKey)!;
+        const existing = bucket.allocations.find((a) => a.projectId === project.id);
+
+        if (existing) {
+          existing.hours += dailyHours;
+        } else {
+          bucket.allocations.push({
+            projectId: project.id,
+            projectName: project.name,
+            hours: dailyHours,
+            kind: project.kind,
+          });
         }
-        workingDaysCount = Math.max(1, workingDaysCount);
+      }
+      current.setUTCDate(current.getUTCDate() + 1);
+    }
+  }
 
-        const dailyHours = project.estimatedHours / workingDaysCount;
-        
-        const current = new Date(start);
-        while (current <= end) {
-            if (isWorkingDay(current)) {
-                const weekStart = getStartOfWeek(current);
-                const weekKey = formatWeekKey(weekStart);
+  const sortedKeys = Array.from(bucketMap.keys()).sort();
 
-                if (!bucketMap.has(weekKey)) {
-                    bucketMap.set(weekKey, { monday: weekStart, allocations: [] });
-                }
-                const bucket = bucketMap.get(weekKey)!;
-                const existing = bucket.allocations.find((a) => a.projectId === project.id);
+  let maxOverloadRatio = 0;
+  let hasAnyOverload = false;
 
-                if (existing) {
-                    existing.hours += dailyHours;
-                } else {
-                    bucket.allocations.push({
-                        projectId: project.id,
-                        projectName: project.name,
-                        hours: dailyHours,
-                    });
-                }
-            }
+  const weeks: WeeklyBucket[] = sortedKeys.map((key) => {
+    const item = bucketMap.get(key)!;
+    const totalHours = item.allocations.reduce((sum, alloc) => sum + alloc.hours, 0);
+    const utilizationRate = totalHours / safeCapacity;
+    const isOverloaded = totalHours > safeCapacity;
 
-            current.setDate(current.getDate() + 1);
-        }
+    if (isOverloaded) {
+      hasAnyOverload = true;
+      const overloadRatio = (totalHours - safeCapacity) / safeCapacity;
+      if (overloadRatio > maxOverloadRatio) {
+        maxOverloadRatio = overloadRatio;
+      }
     }
 
-    const sortedKeys = Array.from(bucketMap.keys()).sort();
-    
-    let maxOverloadRatio = 0;
-    let hasAnyOverload = false;
-
-    const weeks = sortedKeys.map((key) => {
-        const item = bucketMap.get(key)!;
-
-        //total h semaine
-        const totalHours = item.allocations.reduce((sum, alloc) => sum + alloc.hours, 0);
-
-        //taux d'utilisation sur 35h supposé
-        const utilizationRate = totalHours / config.weeklyCapacityHours;
-
-        //surcharge si on dépasse le seuil du config
-        const isOverloaded= totalHours > config.weeklyCapacityHours;
-
-        if (isOverloaded) {
-            hasAnyOverload = true;
-            const overloadRatio = (totalHours - config.weeklyCapacityHours) / config.weeklyCapacityHours
-            if (overloadRatio > maxOverloadRatio) {
-                maxOverloadRatio = overloadRatio;
-            }
-        }
-
-        return {
-            weekKey: key,
-            startDate: item.monday,
-            totalHours,
-            utilizationRate,
-            isOverloaded,
-            projectAllocations: item.allocations,
-        };
-    });
-
-    const overallRiskScore = hasAnyOverload
-        ? Math.min(100, Math.round(maxOverloadRatio * 100))
-        : 0;
-    
     return {
-        weeks,
-        hasOverload: hasAnyOverload,
-        overallRiskScore,
+      weekKey: key,
+      startDate: item.monday,
+      totalHours: Math.round(totalHours * 10) / 10,
+      utilizationRate,
+      isOverloaded,
+      projectAllocations: item.allocations.map((a) => ({
+        ...a,
+        hours: Math.round(a.hours * 10) / 10,
+      })),
     };
+  });
+
+  const overallRiskScore = hasAnyOverload
+    ? Math.min(100, Math.round(maxOverloadRatio * 100))
+    : 0;
+
+  return {
+    weeks,
+    hasOverload: hasAnyOverload,
+    overallRiskScore,
+  };
 }
-
-//norme anglosaxonne, dimanche == 0
-export function getStartOfWeek(date: Date) {
-    const d = new Date(date);
-    const day = d.getDay();
-    const diff = d.getDate() - (day === 0 ? 6 : day - 1);
-    //get-time donne une date exploitable mathématiquement
-    //utiliser set-date pour la réinjecter comme date
-    d.setDate(diff);
-    d.setHours(0, 0, 0, 0);
-    return d;
-} 
-
-export function formatWeekKey(date: Date) {
-    const d = new Date(date);
-    const year = d.getFullYear();
-    const firstJan = new Date(year, 0, 1);
-
-    const diff = d.getTime() - firstJan.getTime();
-    const dayPassed = Math.floor(diff / (1000 * 60 * 60 * 24));
-
-    const weekNumber = Math.ceil( (dayPassed + firstJan.getDay() + 1 ) / 7);
-    return `${year}-W${String(weekNumber).padStart(2, "0")}`;
-}
-

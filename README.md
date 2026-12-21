@@ -1,36 +1,38 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ActiDesk — Portail Client, TMA & Mini-ITSM
 
-## Getting Started
+ActiDesk est un micro-SaaS B2B conçu pour les **studios dev/no-code, agences web, freelances tech et micro-infogérants** qui vendent des contrats de maintenance applicative (TMA / forfaits d'heures).
 
-First, run the development server:
+## Fonctionnalités clés
+
+- **Multi-tenant & RBAC (6 rôles)** : `OWNER`, `ADMIN`, `TECH`, `CONTRACTOR` côté studio ; `CLIENT_ADMIN` et `CLIENT_USER` côté Portail Client, avec invitations par lien unique et journal d'audit.
+- **Ticketing ITSM & SLA** : numérotation `#ACT-N`, priorités, suivi SLA en temps réel, notes internes privées (invisibles côté client) et saisie de temps en 1 clic.
+- **Contrats TMA & Anti-Scope Creep** : suivi de consommation des forfaits mensuels / banques d'heures (alertes à 80% et 100%) et **validation de devis hors-forfait en 1 clic** depuis le Portail Client.
+- **Moteur de capacité (`lib/engine/workload.ts`)** : croisement automatique des projets planifiés, forfaits TMA récurrents et tickets estimés pour anticiper les semaines de surcharge.
+- **Copilote IA métier** : triage & détection de scope creep, brouillon de réponse client, et génération du rapport mensuel exécutif (OpenAI `gpt-4o-mini` si `OPENAI_API_KEY` est défini, avec mode local intelligent en secours).
+
+## Démarrage local
 
 ```bash
+docker compose up -d
+npm install
+npx prisma db push
+npm run db:seed
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Ouvrir [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Comptes démo pré-configurés (mot de passe : `ActiDesk2026!`)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- `owner@actidesk.fr` — **Owner** (accès complet, paramètres studio, RBAC, devis)
+- `tech@actidesk.fr` — **Tech** (tickets, chrono, IA, capacité — sans gestion équipe/tarifs)
+- `client@lumina.fr` — **Client Admin** (Portail Lumina Retail, solde TMA, validation devis, rapport IA)
+- `user@lumina.fr` — **Client User** (Portail restreint uniquement à ses propres tickets)
 
-## Learn More
+## Variables d'environnement
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```env
+DATABASE_URL="postgresql://actidesk_user:actidesk_password@localhost:5432/actidesk_db?schema=public"
+OPENAI_API_KEY="" # Optionnel — active gpt-4o-mini (sinon mode local automatique)
+APP_URL="http://localhost:3000"
+```

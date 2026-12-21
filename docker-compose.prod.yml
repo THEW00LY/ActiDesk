@@ -4,6 +4,8 @@ services:
     restart: always
     environment:
       DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      APP_URL: "${APP_URL:-http://51.75.163.246}"
       NODE_ENV: production
     depends_on:
       postgres:

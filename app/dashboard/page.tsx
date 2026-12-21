@@ -1,157 +1,331 @@
-export const dynamic = "force-dynamic";
-import { DollarSign, FolderKanban, Users, Clock, ArrowUpRight } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { StatCard } from "@/components/dashboard/StatCard";
 import Link from "next/link";
-import { StatusBadge, ProjectStatus } from "@/components/dashboard/StatusBadge";
-import { Plus } from "lucide-react";
+import {
+  Inbox,
+  AlertTriangle,
+  Activity,
+  FileCheck2,
+  ArrowUpRight,
+  Clock,
+  Sparkles,
+} from "lucide-react";
 import { prisma } from "@/lib/prisma";
+import { requireInternalAuth } from "@/lib/auth";
+import { WorkspaceLayout } from "@/components/layout/WorkspaceLayout";
+import { StatCard } from "@/components/dashboard/StatCard";
+import {
+  PriorityPill,
+  QuoteStatusPill,
+  SlaPill,
+  TicketStatusPill,
+} from "@/components/ui/status-pills";
+import { computeRetainerSummary, computeSlaState, formatHours } from "@/lib/retainer";
+import { calculateWeeklyWorkload, type WorkloadProject } from "@/lib/engine/workload";
+import { hasPermission } from "@/lib/rbac";
 
-export default async function DashboardPage() {
-  //recup des données depuis postgre
-  const [totalClients, activeProjectsCount, budgetStats, recentProjects] =
-    await Promise.all([
-      prisma.client.count(),
+export const dynamic = "force-dynamic";
 
-      prisma.project.count({
-        where: { status: "in_progress" },
-      }),
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ denied?: string }>;
+}) {
+  const ctx = await requireInternalAuth("dashboard:view");
+  const { denied } = await searchParams;
+  const orgId = ctx.organization.id;
+  const isContractor = ctx.membership.role === "CONTRACTOR";
 
-      prisma.project.aggregate({
-        _sum: {
-          budget: true,
+  const [tickets, clients, projects, internalMembers] = await Promise.all([
+    prisma.ticket.findMany({
+      where: {
+        organizationId: orgId,
+        ...(isContractor ? { assigneeId: ctx.user.id } : {}),
+      },
+      include: {
+        client: { select: { id: true, name: true, company: true } },
+        assignee: { select: { name: true } },
+      },
+      orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
+    }),
+    prisma.client.findMany({
+      where: { organizationId: orgId },
+      include: {
+        timeEntries: {
+          select: { minutes: true, isOutOfScope: true, loggedAt: true },
         },
-      }),
-
-      prisma.project.findMany({
-        take: 5,
-        orderBy: { createdAt: "desc" },
-        include: {
-          client: {
-            select: { name: true },
+        _count: {
+          select: {
+            tickets: { where: { status: { in: ["OPEN", "IN_PROGRESS", "WAITING_CLIENT"] } } },
           },
         },
-      }),
-    ]);
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.project.findMany({
+      where: {
+        organizationId: orgId,
+        status: { in: ["IN_PROGRESS", "PENDING"] },
+      },
+      select: {
+        id: true,
+        name: true,
+        estimatedHours: true,
+        startDate: true,
+        deadline: true,
+      },
+    }),
+    prisma.membership.findMany({
+      where: {
+        organizationId: orgId,
+        role: { in: ["OWNER", "ADMIN", "TECH"] },
+      },
+      select: { weeklyCapacityHours: true },
+    }),
+  ]);
 
-  const totalBudget = budgetStats._sum.budget ?? 0;
+  const activeTickets = tickets.filter(
+    (t) => t.status === "OPEN" || t.status === "IN_PROGRESS" || t.status === "WAITING_CLIENT"
+  );
+  const pendingQuotes = tickets.filter((t) => t.quoteStatus === "PENDING");
+  const pendingQuoteTotal = pendingQuotes.reduce((sum, t) => sum + (t.quoteAmount ?? 0), 0);
 
-  const stats = [
-    {
-      title: "Chiffre d'affaires cumulé",
-      value: `${totalBudget.toLocaleString("fr-FR")} €`,
-      description: "Basé sur les budgets signés",
-      icon: DollarSign,
-    },
-    {
-      title: "Projets en cours",
-      value: activeProjectsCount.toString(),
-      description: "Missions actives",
-      icon: FolderKanban,
-    },
-    {
-      title: "Clients actifs",
-      value: totalClients.toString(),
-      description: "Entreprises et contacts",
-      icon: Users,
-    },
-    {
-      title: "Temps moyen / mission",
-      value: "Est. 3 sem.",
-      description: "Calcul indicatif",
-      icon: Clock,
-    },
-  ];
+  const clientHealth = clients.map((client) => ({
+    client,
+    retainer: computeRetainerSummary({
+      contractType: client.contractType,
+      monthlyHours: client.monthlyHours,
+      timeEntries: client.timeEntries,
+    }),
+  }));
+
+  const atRiskRetainers = clientHealth.filter((c) => c.retainer.status !== "ok");
+
+  const teamCapacity =
+    internalMembers.reduce((sum, m) => sum + (m.weeklyCapacityHours || 0), 0) ||
+    ctx.organization.weeklyCapacityHours;
+
+  const workloadItems: WorkloadProject[] = projects
+    .filter((p) => p.startDate && p.deadline && p.estimatedHours > 0)
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      estimatedHours: p.estimatedHours,
+      startDate: p.startDate!,
+      endDate: p.deadline!,
+      kind: "project",
+    }));
+
+  const workload = calculateWeeklyWorkload(workloadItems, {
+    weeklyCapacityHours: teamCapacity,
+  });
 
   return (
-    <main className="min-h-screen bg-gray-50/50 p-6 sm:p-8">
-      <div className="max-w-6xl mx-auto space-y-8">
-        {/* En-tête */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <WorkspaceLayout ctx={ctx}>
+      <div className="space-y-8">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
-            <h2 className="text-2xl font-bold tracking-tight text-gray-900">
-              Tableau de bord
-            </h2>
-            <p className="text-sm text-gray-500">
-              Vue d&apos;ensemble en temps réel de ton activité freelance.
+            <h1 className="text-2xl font-semibold tracking-tight text-zinc-950">
+              Bonjour, {ctx.user.name.split(" ")[0]}
+            </h1>
+            <p className="text-sm text-zinc-500 mt-1">
+              Vue calme de vos tickets TMA, forfaits d&apos;heures et capacité équipe.
             </p>
           </div>
-          <Link href="/projects">
-            <Button className="bg-blue-600 hover:bg-blue-700 text-white cursor-pointer">
-              <Plus className="h-4 w-4" /> Nouveau projet
-            </Button>
-          </Link>
-        </div>
-
-        {/* Grille de statistiques connectée à la BDD */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-          {stats.map((item) => (
-            <StatCard
-              key={item.title}
-              title={item.title}
-              value={item.value}
-              description={item.description}
-              icon={item.icon}
-            />
-          ))}
-        </div>
-
-        {/* Section Projets récents */}
-        <div className="bg-white border border-gray-200 rounded-xl shadow-xs overflow-hidden">
-          <div className="p-6 flex items-center justify-between border-b border-gray-100">
-            <div>
-              <h3 className="text-lg font-semibold text-gray-900">Projets récents</h3>
-              <p className="text-xs text-gray-500">Derniers dossiers enregistrés</p>
-            </div>
+          <div className="flex items-center gap-2.5">
             <Link
-              href="/projects"
-              className="inline-flex items-center gap-1 text-sm font-medium text-blue-600 hover:text-blue-700"
+              href="/tickets"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800 transition-colors"
             >
-              Voir tout
-              <ArrowUpRight className="h-4 w-4" />
+              Ouvrir la boîte tickets
+              <ArrowUpRight className="h-3.5 w-3.5" />
             </Link>
           </div>
+        </div>
 
-          {recentProjects.length === 0 ? (
-            <div className="p-8 text-center text-sm text-gray-500">
-              Aucun projet pour le moment.
+        {denied === "1" && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-800">
+            Accès restreint : votre rôle actuel ne dispose pas des privilèges requis pour la page demandée.
+          </div>
+        )}
+
+        {/* KPIs */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <StatCard
+            title="Tickets actifs"
+            value={activeTickets.length}
+            description={`${tickets.filter((t) => t.priority === "URGENT" && t.status !== "RESOLVED" && t.status !== "CLOSED").length} urgent(s) à traiter`}
+            icon={Inbox}
+          />
+          <StatCard
+            title="Forfaits à surveiller"
+            value={atRiskRetainers.length}
+            description="Clients ≥ 80% de leur enveloppe"
+            icon={AlertTriangle}
+            tone={atRiskRetainers.length > 0 ? "warning" : "success"}
+          />
+          <StatCard
+            title="Devis hors-forfait"
+            value={`${pendingQuoteTotal.toLocaleString("fr-FR")} €`}
+            description={`${pendingQuotes.length} validation(s) client en attente`}
+            icon={FileCheck2}
+          />
+          <StatCard
+            title="Risque capacité"
+            value={workload.hasOverload ? `${workload.overallRiskScore}%` : "Fluide"}
+            description={`Capacité studio : ${teamCapacity}h / sem.`}
+            icon={Activity}
+            tone={workload.hasOverload ? "danger" : "success"}
+          />
+        </div>
+
+        {/* Two-column main content */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Active Tickets */}
+          <section className="lg:col-span-2 rounded-xl border border-zinc-200/80 bg-white overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-100">
+              <div>
+                <h2 className="text-sm font-semibold text-zinc-950">Tickets prioritaires</h2>
+                <p className="text-xs text-zinc-500">Suivi SLA et demandes en cours</p>
+              </div>
+              <Link
+                href="/tickets"
+                className="text-xs font-medium text-zinc-600 hover:text-zinc-950 inline-flex items-center gap-1"
+              >
+                Tout voir <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
             </div>
-          ) : (
-            <div className="divide-y divide-gray-100">
-              {recentProjects.map((project) => (
-                <div
-                  key={project.id}
-                  className="p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-gray-50/80 transition-colors"
+
+            {activeTickets.length === 0 ? (
+              <div className="p-10 text-center text-sm text-zinc-500">
+                Aucun ticket actif. Tout est sous contrôle.
+              </div>
+            ) : (
+              <div className="divide-y divide-zinc-100">
+                {activeTickets.slice(0, 6).map((ticket) => {
+                  const sla = computeSlaState({
+                    slaDueAt: ticket.slaDueAt,
+                    status: ticket.status,
+                    resolvedAt: ticket.resolvedAt,
+                  });
+                  return (
+                    <Link
+                      key={ticket.id}
+                      href={`/tickets/${ticket.id}`}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3.5 hover:bg-zinc-50/80 transition-colors"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono text-[11px] text-zinc-400">
+                            #ACT-{ticket.number}
+                          </span>
+                          <span className="text-sm font-medium text-zinc-950 truncate">
+                            {ticket.title}
+                          </span>
+                          {ticket.aiScopeWarning && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700">
+                              <Sparkles className="h-2.5 w-2.5" /> Scope
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 text-xs text-zinc-500">
+                          <span>{ticket.client.company || ticket.client.name}</span>
+                          {ticket.assignee && (
+                            <>
+                              <span className="text-zinc-300">·</span>
+                              <span>{ticket.assignee.name}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                        <QuoteStatusPill status={ticket.quoteStatus} />
+                        <PriorityPill priority={ticket.priority} />
+                        <SlaPill label={sla.label} tone={sla.tone} />
+                        <TicketStatusPill status={ticket.status} />
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Retainer Health */}
+          <section className="rounded-xl border border-zinc-200/80 bg-white overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-100">
+              <div>
+                <h2 className="text-sm font-semibold text-zinc-950">Forfaits TMA</h2>
+                <p className="text-xs text-zinc-500">Consommation du cycle en cours</p>
+              </div>
+              {hasPermission(ctx.membership.role, "clients:read") && (
+                <Link
+                  href="/clients"
+                  className="text-xs font-medium text-zinc-600 hover:text-zinc-950 inline-flex items-center gap-1"
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-3">
-                      <span className="font-medium text-gray-900">{project.name}</span>
-                      <StatusBadge status={project.status as ProjectStatus} />
-                    </div>
-                    <p className="text-xs text-gray-500">
-                      Client : {project.client.name}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between sm:justify-end gap-6 text-sm">
-                    <div className="text-left sm:text-right">
-                      <span className="block font-semibold text-gray-900">
-                        {project.budget.toLocaleString("fr-FR")} €
-                      </span>
-                      {project.deadline && (
-                        <span className="block text-xs text-gray-500">
-                          Échéance :{" "}
-                          {new Date(project.deadline).toLocaleDateString("fr-FR")}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ))}
+                  Clients <ArrowUpRight className="h-3.5 w-3.5" />
+                </Link>
+              )}
             </div>
-          )}
+
+            {clientHealth.length === 0 ? (
+              <div className="p-8 text-center text-xs text-zinc-500">
+                Ajoutez votre premier client pour suivre son forfait.
+              </div>
+            ) : (
+              <div className="divide-y divide-zinc-100">
+                {clientHealth.map(({ client, retainer }) => {
+                  const barColor =
+                    retainer.status === "exceeded"
+                      ? "bg-rose-500"
+                      : retainer.status === "warning"
+                        ? "bg-amber-500"
+                        : "bg-zinc-900";
+
+                  return (
+                    <Link
+                      key={client.id}
+                      href={`/clients/${client.id}`}
+                      className="block px-5 py-4 hover:bg-zinc-50/80 transition-colors space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-zinc-950 truncate">
+                            {client.company || client.name}
+                          </p>
+                          <p className="text-[11px] text-zinc-500">
+                            {client._count.tickets} ticket(s) actif(s) · SLA {client.slaResponseHours}h
+                          </p>
+                        </div>
+                        <span className="font-mono tabular-nums text-xs font-semibold text-zinc-900 shrink-0">
+                          {formatHours(retainer.usedInScopeHours)}
+                          <span className="text-zinc-400 font-normal">
+                            /{formatHours(retainer.includedHours)}
+                          </span>
+                        </span>
+                      </div>
+
+                      <div className="h-1.5 w-full rounded-full bg-zinc-100 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${barColor} transition-all`}
+                          style={{ width: `${Math.min(100, retainer.usagePercent)}%` }}
+                        />
+                      </div>
+
+                      {retainer.usedOutOfScopeHours > 0 && (
+                        <p className="flex items-center gap-1 text-[11px] text-indigo-600 font-mono">
+                          <Clock className="h-3 w-3" />+{formatHours(retainer.usedOutOfScopeHours)}{" "}
+                          hors-forfait
+                        </p>
+                      )}
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         </div>
       </div>
-    </main>
+    </WorkspaceLayout>
   );
 }

@@ -1,27 +1,41 @@
-import { LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 
 type StatCardProps = {
   title: string;
   value: React.ReactNode;
   description?: string;
   icon: LucideIcon;
-}; //A way more flexible way to create re-usable components
+  tone?: "default" | "warning" | "danger" | "success";
+};
 
-export function StatCard({ title, value, description, icon: Icon }: StatCardProps) {
+const TONE_MAP = {
+  default: "text-zinc-950",
+  warning: "text-amber-700",
+  danger: "text-rose-700",
+  success: "text-emerald-700",
+};
+
+export function StatCard({
+  title,
+  value,
+  description,
+  icon: Icon,
+  tone = "default",
+}: StatCardProps) {
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6 shadow-xs transition-all duration-200 hover:shadow-md hover:border-gray-300">
-      <div className="flex items-center justify-between pb-2">
-        <p className="text-xs sm:text-sm font-medium text-gray-500">{title}</p>
-        <div className="rounded-lg bg-gray-50 p-2 text-gray-500">
-          <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
-        </div>
+    <div className="rounded-xl border border-zinc-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.025)] transition-colors hover:border-zinc-300/80">
+      <div className="flex items-center justify-between pb-3">
+        <p className="text-xs font-medium text-zinc-500">{title}</p>
+        <Icon className="h-4 w-4 text-zinc-400" />
       </div>
 
-      <div className="text-xl sm:text-2xl font-bold tracking-tight text-gray-900">
+      <div
+        className={`text-2xl font-semibold tracking-tight font-mono tabular-nums ${TONE_MAP[tone]}`}
+      >
         {value}
       </div>
 
-      {description && <p className="text-xs text-gray-500 mt-1">{description}</p>}
+      {description && <p className="text-xs text-zinc-500 mt-1.5">{description}</p>}
     </div>
   );
 }
