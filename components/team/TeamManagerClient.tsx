@@ -20,6 +20,7 @@ import {
 } from "@/app/actions/team";
 import { ROLE_META } from "@/lib/rbac";
 import { RolePill } from "@/components/ui/status-pills";
+import { copyToClipboard } from "@/lib/clipboard";
 
 interface TeamManagerClientProps {
   currentUserId: string;
@@ -128,9 +129,11 @@ export function TeamManagerClient({
 
   async function copyLink(path: string, key: string) {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    await navigator.clipboard.writeText(path.startsWith("http") ? path : `${origin}${path}`);
-    setCopiedToken(key);
-    setTimeout(() => setCopiedToken(null), 2000);
+    const ok = await copyToClipboard(path.startsWith("http") ? path : `${origin}${path}`);
+    if (ok) {
+      setCopiedToken(key);
+      setTimeout(() => setCopiedToken(null), 2000);
+    }
   }
 
   return (

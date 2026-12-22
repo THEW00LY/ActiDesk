@@ -225,6 +225,15 @@ export default async function HomePage() {
           </div>
         </section>
       </main>
+
+      <footer className="border-t border-zinc-200/70 bg-white py-5">
+        <div className="mx-auto max-w-6xl px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-zinc-400">
+          <span>© {new Date().getFullYear()} ActiDesk — Portail Client, TMA & Mini-ITSM</span>
+          <Link href="/legal" className="hover:text-zinc-700 transition-colors">
+            Mentions légales & RGPD
+          </Link>
+        </div>
+      </footer>
     </div>
   );
 }

@@ -6,6 +6,11 @@ import { z } from "zod";
 import type { OrgRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { recordAuditLog, requireActionAuth } from "@/lib/auth";
+import {
+  DEMO_PROTECTED_ERROR,
+  isDemoOrganization,
+  isProtectedDemoEmail,
+} from "@/lib/demo";
 import { isClientRole } from "@/lib/rbac";
 import type { ActionResult } from "@/app/actions/auth";
 
@@ -96,10 +101,15 @@ export async function updateMemberRole(
 
     const target = await prisma.membership.findFirst({
       where: { id: membershipId, organizationId: ctx.organization.id },
+      include: { user: { select: { email: true } } },
     });
 
     if (!target) {
       return { ok: false, error: "Membre introuvable." };
+    }
+
+    if (isDemoOrganization(ctx.organization.slug) && isProtectedDemoEmail(target.user.email)) {
+      return { ok: false, error: DEMO_PROTECTED_ERROR };
     }
 
     if (target.userId === ctx.user.id) {
@@ -143,9 +153,13 @@ export async function removeMember(membershipId: string): Promise<ActionResult> 
 
     const target = await prisma.membership.findFirst({
       where: { id: membershipId, organizationId: ctx.organization.id },
+      include: { user: { select: { email: true } } },
     });
     if (!target) {
       return { ok: false, error: "Membre introuvable." };
+    }
+    if (isDemoOrganization(ctx.organization.slug) && isProtectedDemoEmail(target.user.email)) {
+      return { ok: false, error: DEMO_PROTECTED_ERROR };
     }
     if (target.userId === ctx.user.id || target.role === "OWNER") {
       return { ok: false, error: "Impossible de révoquer le propriétaire de l'espace." };
@@ -175,6 +189,10 @@ export async function removeMember(membershipId: string): Promise<ActionResult> 
 export async function updateOrganizationSettings(formData: FormData): Promise<ActionResult> {
   try {
     const ctx = await requireActionAuth("org:settings");
+
+    if (isDemoOrganization(ctx.organization.slug)) {
+      return { ok: false, error: DEMO_PROTECTED_ERROR };
+    }
 
     const parsed = orgSettingsSchema.safeParse({
       name: formData.get("name"),

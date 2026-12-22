@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Sparkles, Copy, Check, Loader2, FileText } from "lucide-react";
 import type { MonthlyReportResult } from "@/lib/ai";
+import { copyToClipboard } from "@/lib/clipboard";
 
 export function ClientReportPanel({
   clientId,
@@ -53,9 +54,11 @@ export function ClientReportPanel({
       ...report.recommendations.map((r) => `- ${r}`),
     ].join("\n");
 
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   }
 
   return (

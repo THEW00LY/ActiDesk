@@ -1,6 +1,7 @@
 "use server";
 
 import { z } from "zod";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { hashPassword, verifyPassword } from "@/lib/password";
@@ -11,6 +12,14 @@ import {
   recordAuditLog,
 } from "@/lib/auth";
 import { isInternalRole } from "@/lib/rbac";
+import { checkRateLimit } from "@/lib/rate-limit";
+
+async function getClientIp(): Promise<string> {
+  const h = await headers();
+  const forwarded = h.get("x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
+  return h.get("x-real-ip") ?? "unknown";
+}
 
 const loginSchema = z.object({
   email: z.string().trim().email("Adresse email invalide.").toLowerCase(),
@@ -63,6 +72,15 @@ export async function loginAction(formData: FormData): Promise<ActionResult<{ re
   }
 
   const { email, password } = parsed.data;
+  const ip = await getClientIp();
+  const limit = checkRateLimit(`auth:login:${ip}:${email}`, 10, 5 * 60_000);
+  if (!limit.allowed) {
+    return {
+      ok: false,
+      error: `Trop de tentatives de connexion. Réessayez dans ${Math.ceil(limit.retryAfterSeconds / 60)} min.`,
+    };
+  }
+
   const user = await prisma.user.findUnique({
     where: { email },
     include: {
@@ -104,6 +122,14 @@ export async function registerAction(formData: FormData): Promise<ActionResult<{
   }
 
   const { name, email, password, organizationName } = parsed.data;
+  const ip = await getClientIp();
+  const limit = checkRateLimit(`auth:register:${ip}`, 5, 15 * 60_000);
+  if (!limit.allowed) {
+    return {
+      ok: false,
+      error: "Trop d'inscriptions depuis cette adresse. Réessayez dans quelques minutes.",
+    };
+  }
 
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {

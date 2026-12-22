@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { recordAuditLog, requireActionAuth } from "@/lib/auth";
 import { hasPermission, isClientRole, isInternalRole } from "@/lib/rbac";
@@ -72,13 +73,38 @@ export async function createTicket(formData: FormData): Promise<ActionResult<{ i
       return { ok: false, error: "Client introuvable." };
     }
 
-    // Calcul du numéro séquentiel ACT-N
-    const last = await prisma.ticket.findFirst({
-      where: { organizationId: ctx.organization.id },
-      orderBy: { number: "desc" },
-      select: { number: true },
-    });
-    const nextNumber = (last?.number ?? 0) + 1;
+    // Vérification stricte anti-IDOR sur projectId et assigneeId
+    let verifiedProjectId: string | null = null;
+    if (parsed.data.projectId) {
+      const project = await prisma.project.findFirst({
+        where: {
+          id: parsed.data.projectId,
+          organizationId: ctx.organization.id,
+          clientId: client.id,
+        },
+        select: { id: true },
+      });
+      if (!project) {
+        return { ok: false, error: "Le projet sélectionné n'appartient pas à ce client." };
+      }
+      verifiedProjectId = project.id;
+    }
+
+    let verifiedAssigneeId: string | null = null;
+    if (isInternalRole(ctx.membership.role) && parsed.data.assigneeId) {
+      const member = await prisma.membership.findFirst({
+        where: {
+          organizationId: ctx.organization.id,
+          userId: parsed.data.assigneeId,
+          role: { in: ["OWNER", "ADMIN", "TECH", "CONTRACTOR"] },
+        },
+        select: { userId: true },
+      });
+      if (!member) {
+        return { ok: false, error: "Le membre assigné n'appartient pas à cet espace." };
+      }
+      verifiedAssigneeId = member.userId;
+    }
 
     // Calcul automatique de l'échéance SLA selon la priorité et le contrat client
     const slaMultiplier =
@@ -90,26 +116,50 @@ export async function createTicket(formData: FormData): Promise<ActionResult<{ i
     const slaHours = Math.max(2, Math.round(client.slaResponseHours * slaMultiplier));
     const slaDueAt = new Date(Date.now() + slaHours * 3600 * 1000);
 
-    const ticket = await prisma.ticket.create({
-      data: {
-        number: nextNumber,
-        organizationId: ctx.organization.id,
-        clientId: client.id,
-        projectId: parsed.data.projectId || null,
-        authorId: ctx.user.id,
-        assigneeId:
-          isInternalRole(ctx.membership.role) && parsed.data.assigneeId
-            ? parsed.data.assigneeId
-            : null,
-        title: parsed.data.title,
-        description: parsed.data.description,
-        type: parsed.data.type,
-        priority: parsed.data.priority,
-        status: "OPEN",
-        estimatedHours: parsed.data.estimatedHours ?? null,
-        slaDueAt,
-      },
-    });
+    // Création avec retry en cas de collision concurrente sur le numéro séquentiel ACT-N
+    let ticket = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const last = await prisma.ticket.findFirst({
+        where: { organizationId: ctx.organization.id },
+        orderBy: { number: "desc" },
+        select: { number: true },
+      });
+      const nextNumber = (last?.number ?? 0) + 1;
+
+      try {
+        ticket = await prisma.ticket.create({
+          data: {
+            number: nextNumber,
+            organizationId: ctx.organization.id,
+            clientId: client.id,
+            projectId: verifiedProjectId,
+            authorId: ctx.user.id,
+            assigneeId: verifiedAssigneeId,
+            title: parsed.data.title,
+            description: parsed.data.description,
+            type: parsed.data.type,
+            priority: parsed.data.priority,
+            status: "OPEN",
+            estimatedHours: parsed.data.estimatedHours ?? null,
+            slaDueAt,
+          },
+        });
+        break;
+      } catch (err) {
+        if (
+          err instanceof Prisma.PrismaClientKnownRequestError &&
+          err.code === "P2002" &&
+          attempt < 2
+        ) {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    if (!ticket) {
+      return { ok: false, error: "Impossible d'attribuer un numéro au ticket." };
+    }
 
     await recordAuditLog({
       organizationId: ctx.organization.id,

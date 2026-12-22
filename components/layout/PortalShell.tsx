@@ -75,7 +75,11 @@ export function PortalShell({
       </main>
 
       <footer className="border-t border-zinc-200/70 py-4 text-center text-[11px] text-zinc-400">
-        Propulsé par <span className="font-medium text-zinc-600">ActiDesk</span> — Suivi TMA transparent
+        Propulsé par <span className="font-medium text-zinc-600">ActiDesk</span> — Suivi TMA
+        transparent ·{" "}
+        <Link href="/legal" className="hover:text-zinc-600 underline underline-offset-2">
+          Confidentialité & RGPD
+        </Link>
       </footer>
     </div>
   );

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { recordAuditLog, requireActionAuth } from "@/lib/auth";
+import { DEMO_PROTECTED_ERROR, isDemoOrganization } from "@/lib/demo";
 import type { ActionResult } from "@/app/actions/auth";
 
 const projectSchema = z.object({
@@ -117,6 +118,10 @@ export async function updateProjectStatus(
 export async function deleteProject(projectId: string): Promise<ActionResult> {
   try {
     const ctx = await requireActionAuth("clients:manage");
+
+    if (isDemoOrganization(ctx.organization.slug)) {
+      return { ok: false, error: DEMO_PROTECTED_ERROR };
+    }
 
     const project = await prisma.project.findFirst({
       where: { id: projectId, organizationId: ctx.organization.id },

@@ -6,7 +6,14 @@ services:
       DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public"
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       APP_URL: "${APP_URL:-http://51.75.163.246}"
+      NEXT_PUBLIC_DEMO_MODE: "${NEXT_PUBLIC_DEMO_MODE:-true}"
       NODE_ENV: production
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       postgres:
         condition: service_healthy
@@ -30,10 +37,12 @@ services:
     networks:
       - actidesk-net
 
-  # Reverse proxy léger avec certificat HTTPS Let's Encrypt automatique
+  # Reverse proxy léger avec certificat HTTPS Let's Encrypt automatique dès que APP_DOMAIN est défini
   caddy:
     image: caddy:2-alpine
     restart: always
+    environment:
+      APP_DOMAIN: "${APP_DOMAIN:-http://51.75.163.246}"
     ports:
       - "80:80"
       - "443:443"

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { recordAuditLog, requireActionAuth } from "@/lib/auth";
+import { DEMO_PROTECTED_ERROR, isDemoOrganization } from "@/lib/demo";
 import type { ActionResult } from "@/app/actions/auth";
 
 const clientSchema = z.object({
@@ -138,6 +139,10 @@ export async function updateClientContract(
 export async function deleteClient(clientId: string): Promise<ActionResult> {
   try {
     const ctx = await requireActionAuth("clients:delete");
+
+    if (isDemoOrganization(ctx.organization.slug)) {
+      return { ok: false, error: DEMO_PROTECTED_ERROR };
+    }
 
     const existing = await prisma.client.findFirst({
       where: { id: clientId, organizationId: ctx.organization.id },
